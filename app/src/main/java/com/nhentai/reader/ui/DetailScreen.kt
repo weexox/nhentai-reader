@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,15 +42,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.nhentai.reader.api.Api
 import com.nhentai.reader.api.GalleryDetail
+import com.nhentai.reader.api.GallerySummary
+import com.nhentai.reader.data.FavoritesStore
 import kotlinx.coroutines.CancellationException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -63,6 +68,10 @@ fun DetailScreen(galleryId: Int, onBack: () -> Unit, onRead: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val favStore = remember { FavoritesStore.get(context) }
+    val favGalleries by favStore.galleries.collectAsStateWithLifecycle()
+    val isFav = detail?.let { d -> favGalleries.any { it.id == d.id } } == true
 
     LaunchedEffect(galleryId, reloadKey) {
         loading = true
@@ -86,6 +95,31 @@ fun DetailScreen(galleryId: Int, onBack: () -> Unit, onRead: () -> Unit) {
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            detail?.let { d ->
+                                favStore.toggleGallery(
+                                    GallerySummary(
+                                        id = d.id,
+                                        englishTitle = d.englishTitle,
+                                        japaneseTitle = d.japaneseTitle,
+                                        thumbnail = d.thumbnail,
+                                        numPages = d.pages.size,
+                                        numFavorites = d.numFavorites,
+                                    )
+                                )
+                            }
+                        },
+                        enabled = detail != null
+                    ) {
+                        Icon(
+                            if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (isFav) "取消收藏" else "收藏",
+                            tint = if (isFav) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

@@ -109,7 +109,12 @@ class SearchViewModel : ViewModel() {
     }
 
     private suspend fun fetchPage(query: String, sort: String, page: Int): SearchResult =
-        if (query.isBlank()) Api.latest(page) else Api.search(query, sort, page)
+        if (query.isBlank()) {
+            // 无搜索条件时：/galleries 只支持最新排序，热门排序需走 /search 的通配查询
+            if (sort == "date") Api.latest(page) else Api.search("*", sort, page)
+        } else {
+            Api.search(query, sort, page)
+        }
 
     private fun buildQuery(text: String, tags: List<Tag>): String {
         val parts = ArrayList<String>()

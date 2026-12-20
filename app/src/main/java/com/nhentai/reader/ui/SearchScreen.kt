@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -76,6 +77,7 @@ import coil.request.ImageRequest
 import com.nhentai.reader.api.Api
 import com.nhentai.reader.api.GallerySummary
 import com.nhentai.reader.api.Tag
+import com.nhentai.reader.data.FavoritesStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -119,7 +121,6 @@ fun SearchScreen(onOpenGallery: (Int) -> Unit, vm: SearchViewModel = viewModel()
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .navigationBarsPadding()
             .imePadding()
     ) {
         Row(
@@ -266,7 +267,7 @@ fun SearchScreen(onOpenGallery: (Int) -> Unit, vm: SearchViewModel = viewModel()
 }
 
 @Composable
-private fun GalleryCard(g: GallerySummary, seed: Int, onClick: () -> Unit) {
+fun GalleryCard(g: GallerySummary, seed: Int, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
@@ -327,16 +328,24 @@ private fun TagPickerSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val favStore = remember { FavoritesStore.get(context) }
+    val favTags by favStore.tags.collectAsStateWithLifecycle()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         var query by remember { mutableStateOf("") }
         var type by remember { mutableStateOf("tag") }
         var tags by remember { mutableStateOf<List<Tag>>(emptyList()) }
-        var loading by remember { mutableStateOf(false) }
+        var loading by remember { mutableStateOf(true) }
         var error by remember { mutableStateOf<String?>(null) }
 
         LaunchedEffect(query, type) {
-            loading = true
             error = null
+            if (type == "favorites") {
+                loading = false
+                tags = emptyList()
+                return@LaunchedEffect
+            }
+            loading = true
             try {
                 tags = if (query.isBlank()) {
                     Api.tagsByType(type, "popular", 1, 40)
@@ -353,6 +362,13 @@ private fun TagPickerSheet(
             loading = false
         }
 
+        val shownTags = if (type == "favorites") {
+            val q = query.trim()
+            favTags.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+        } else {
+            tags
+        }
+
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text("按标签筛选", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
@@ -366,6 +382,16 @@ private fun TagPickerSheet(
             )
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = type == "favorites",
+                        onClick = { type = "favorites" },
+                        label = { Text("我的收藏") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Star, contentDescription = null, Modifier.size(16.dp))
+                        }
+                    )
+                }
                 items(TAG_TYPES) { (label, value) ->
                     FilterChip(selected = type == value, onClick = { type = value }, label = { Text(label) })
                 }
@@ -374,19 +400,29 @@ private fun TagPickerSheet(
             error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
             }
-            if (loading && tags.isEmpty()) {
+            if (loading && shownTags.isEmpty()) {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
+            }
+            if (!loading && error == null && shownTags.isEmpty()) {
+                Text(
+                    if (type == "favorites") "还没有收藏的标签，点击标签右侧的 ☆ 即可收藏"
+                    else "没有找到相关标签",
+                    Modifier.padding(vertical = 16.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             LazyColumn(
                 Modifier.fillMaxWidth().heightIn(max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                items(tags, key = { it.id }) { tag ->
+                items(shownTags, key = { it.id }) { tag ->
                     val isSel = selected.any { it.id == tag.id }
+                    val isFav = favTags.any { it.id == tag.id }
                     Row(
-                        Modifier.fillMaxWidth().clickable { onToggle(tag) }.padding(vertical = 6.dp),
+                        Modifier.fillMaxWidth().clickable { onToggle(tag) }.padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(checked = isSel, onCheckedChange = null)
@@ -399,6 +435,14 @@ private fun TagPickerSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        IconButton(onClick = { favStore.toggleTag(tag) }) {
+                            Icon(
+                                if (isFav) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = if (isFav) "取消收藏标签" else "收藏标签",
+                                tint = if (isFav) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
@@ -406,3 +450,4 @@ private fun TagPickerSheet(
         }
     }
 }
+

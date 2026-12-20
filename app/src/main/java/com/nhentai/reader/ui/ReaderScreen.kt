@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -25,6 +26,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +55,8 @@ import coil.request.ImageRequest
 import com.nhentai.reader.api.Api
 import com.nhentai.reader.api.GalleryDetail
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun ReaderScreen(galleryId: Int, onBack: () -> Unit) {
@@ -95,6 +101,8 @@ fun ReaderScreen(galleryId: Int, onBack: () -> Unit) {
             else -> {
                 val pagerState = rememberPagerState(pageCount = { d.pages.size })
                 var zoomed by remember { mutableStateOf(false) }
+                var sliderPos by remember { mutableStateOf<Float?>(null) }
+                val scope = rememberCoroutineScope()
                 LaunchedEffect(pagerState.currentPage) { zoomed = false }
                 HorizontalPager(
                     state = pagerState,
@@ -134,6 +142,46 @@ fun ReaderScreen(galleryId: Int, onBack: () -> Unit) {
                         fontWeight = FontWeight.Medium
                     )
                     Spacer(Modifier.width(16.dp))
+                }
+                if (d.pages.size > 1) {
+                    val shownPage = sliderPos ?: pagerState.currentPage.toFloat()
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${shownPage.roundToInt() + 1} / ${d.pages.size}",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Slider(
+                                value = shownPage,
+                                onValueChange = { sliderPos = it },
+                                onValueChangeFinished = {
+                                    val target = (sliderPos ?: pagerState.currentPage.toFloat())
+                                        .roundToInt().coerceIn(0, d.pages.size - 1)
+                                    sliderPos = null
+                                    scope.launch { pagerState.scrollToPage(target) }
+                                },
+                                valueRange = 0f..(d.pages.size - 1).toFloat(),
+                                modifier = Modifier.weight(1f).padding(start = 12.dp),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }

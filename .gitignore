@@ -21,3 +21,7 @@ Thumbs.db
 
 # Build outputs
 app/build/
+
+# Release signing (local only)
+keystore/
+keystore.properties
