@@ -51,6 +51,8 @@ import com.nhentai.reader.ui.FavoritesScreen
 import com.nhentai.reader.ui.NReaderTheme
 import com.nhentai.reader.ui.ReaderScreen
 import com.nhentai.reader.ui.SearchScreen
+import com.nhentai.reader.ui.SearchViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppNav() {
     val nav = rememberNavController()
+    val searchVm: SearchViewModel = viewModel()
     val backStackEntry by nav.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
     val showBottomBar = route == "search" || route == "favorites"
@@ -120,7 +123,7 @@ private fun AppNav() {
             modifier = Modifier.padding(inner)
         ) {
             composable("search") {
-                SearchScreen(onOpenGallery = { id -> nav.navigate("detail/$id") })
+                SearchScreen(onOpenGallery = { id -> nav.navigate("detail/$id") }, vm = searchVm)
             }
             composable("favorites") {
                 FavoritesScreen(onOpenGallery = { id -> nav.navigate("detail/$id") })
@@ -133,7 +136,16 @@ private fun AppNav() {
                 DetailScreen(
                     galleryId = id,
                     onBack = { nav.popBackStack() },
-                    onRead = { nav.navigate("reader/$id") }
+                    onRead = { nav.navigate("reader/$id") },
+                    onOpenGallery = { gid -> nav.navigate("detail/$gid") },
+                    onTagClick = { tag ->
+                        // 点作品里的作者/人物/标签等：回到搜索页并只按这一个分类条件检索
+                        searchVm.applyTagFilter(tag)
+                        nav.navigate("search") {
+                            popUpTo("search")
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
             composable(
@@ -170,7 +182,8 @@ private fun AgeGate(onConfirm: () -> Unit) {
             Text(
                 "本应用仅面向 18 岁及以上的成年人，用于个人浏览第三方公开内容。",
                 textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground
             )
             Spacer(Modifier.height(8.dp))
             Text(

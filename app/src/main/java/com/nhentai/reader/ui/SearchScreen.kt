@@ -90,15 +90,19 @@ val SORTS: List<Pair<String, String>> = listOf(
     "本月热门" to "popular-month",
 )
 
-private val TAG_TYPES: List<Pair<String, String>> = listOf(
+/** 与 nhentai 原站一致的七类标签，供搜索筛选与详情页分类共用。 */
+val TAG_TYPES: List<Pair<String, String>> = listOf(
     "标签" to "tag",
     "语言" to "language",
-    "画师" to "artist",
+    "作者" to "artist",
     "原作" to "parody",
-    "角色" to "character",
+    "人物" to "character",
     "社团" to "group",
     "分类" to "category",
 )
+
+/** 详情页展示顺序：作者、社团、原作、人物、语言、分类、标签。 */
+val DETAIL_TAG_ORDER: List<String> = listOf("artist", "group", "parody", "character", "language", "category", "tag")
 
 fun sortLabel(value: String): String = SORTS.firstOrNull { it.second == value }?.first ?: value
 
@@ -154,7 +158,7 @@ fun SearchScreen(onOpenGallery: (Int) -> Unit, vm: SearchViewModel = viewModel()
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(onClick = { showPicker = true }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                Text("标签筛选")
+                Text("分类筛选")
             }
             Spacer(Modifier.width(8.dp))
             Box {
@@ -370,13 +374,13 @@ private fun TagPickerSheet(
         }
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Text("按标签筛选", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("按分类筛选", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("搜索标签，如 full color") },
+                placeholder = { Text("搜索标签、作者、人物等") },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp)
             )

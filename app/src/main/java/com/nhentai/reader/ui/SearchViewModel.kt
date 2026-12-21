@@ -55,6 +55,12 @@ class SearchViewModel : ViewModel() {
         refresh()
     }
 
+    /** 从作品详情点按某个作者/人物/标签等：清空关键词与旧条件，只按这一个分类标签检索。 */
+    fun applyTagFilter(tag: Tag) {
+        _state.update { it.copy(input = "", tags = listOf(tag)) }
+        refresh()
+    }
+
     fun setSort(sort: String) {
         if (_state.value.sort == sort) return
         _state.update { it.copy(sort = sort) }

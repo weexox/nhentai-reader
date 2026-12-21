@@ -15,6 +15,8 @@ data class GallerySummary(
     val thumbnail: String,
     val numPages: Int,
     val numFavorites: Int,
+    /** 列表接口返回的 tag id；旧收藏数据里没有该字段，默认为空。 */
+    val tagIds: List<Int> = emptyList(),
 ) {
     val displayTitle: String get() = englishTitle.ifBlank { japaneseTitle.orEmpty() }
 }

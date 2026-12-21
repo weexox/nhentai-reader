@@ -43,13 +43,20 @@ object Api {
     @Volatile
     private var cdnLoaded = false
 
-    private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
-        client.newCall(request).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException("请求失败 HTTP ${resp.code}: ${body.take(160)}")
+    /** 站点对同一 IP 限流（HTTP 429），没有 Retry-After 头，这里统一做有限次退避重试。 */
+    private suspend fun execute(request: Request): String {
+        var attempt = 0
+        while (true) {
+            val resp = withContext(Dispatchers.IO) {
+                client.newCall(request).execute().use { r -> r.code to r.body?.string().orEmpty() }
             }
-            body
+            if (resp.first in 200..299) return resp.second
+            if (resp.first == 429 && attempt < 3) {
+                attempt++
+                kotlinx.coroutines.delay(2500L * attempt)
+                continue
+            }
+            throw IOException("请求失败 HTTP ${resp.first}: ${resp.second.take(160)}")
         }
     }
 
@@ -99,6 +106,9 @@ object Api {
         thumbnail = o.optString("thumbnail"),
         numPages = o.optInt("num_pages"),
         numFavorites = o.optInt("num_favorites"),
+        tagIds = o.optJSONArray("tag_ids")?.let { arr ->
+            (0 until arr.length()).map { arr.optInt(it) }
+        }.orEmpty(),
     )
 
     suspend fun search(query: String, sort: String, page: Int): SearchResult {
