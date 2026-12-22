@@ -114,6 +114,37 @@ object SeriesMatcher {
         detail.tags.any { it.id == COMPILATION_TAG_ID },
     ).firstOrNull()
 
+    /**
+     * 把系列基础名转换成普通关键词查询（用于接口没有画师标签的作品）。
+     *
+     * 日文/中文标题里夹着拉丁字母时（如“異世界H英雄伝”），整段无空格查询会被接口
+     * 错误地放宽成宽泛匹配；在拉丁字母与其它文字的交界处补空格，并去掉标点后，
+     * 查询才会稳定命中同一标题的各卷。不要给这种混合标题加引号：接口的短语查询
+     * 对它们同样不可靠。这里只生成查询词，是否为同系列仍由 [build] 精确校验基础名。
+     */
+    fun searchTerms(rawTitle: String): String {
+        val out = StringBuilder()
+        var previousWasLatin: Boolean? = null
+        for (ch in nfkc(rawTitle)) {
+            if (!ch.isLetterOrDigit()) {
+                out.append(' ')
+                previousWasLatin = null
+                continue
+            }
+            val latin = isLatinOrDigit(ch)
+            if (previousWasLatin != null && previousWasLatin != latin) out.append(' ')
+            out.append(ch)
+            previousWasLatin = latin
+        }
+        return collapse(out.toString())
+    }
+
+    private fun isLatinOrDigit(ch: Char): Boolean {
+        if (ch in '0'..'9' || ch in 'A'..'Z' || ch in 'a'..'z') return true
+        return Character.isLetter(ch) &&
+            Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.LATIN
+    }
+
     fun parse(title: String, compilationHint: Boolean = false): ParsedEpisode? {
         val cleaned = cleanTitle(title)
         if (cleaned.isBlank()) return null
@@ -444,7 +475,7 @@ object SeriesMatcher {
 
 /** 联网的系列检索：按画师 + 清洗后的系列名搜索，带缓存、节流和 429 退避（退避在 Api.execute 中）。 */
 object SeriesRepository {
-    private const val MAX_PAGES_PER_ARTIST = 5
+    private const val MAX_PAGES_PER_QUERY = 5
     private const val PAGE_INTERVAL_MS = 2000L
     private val cache = ConcurrentHashMap<Int, SeriesOutcome>()
     private val mutex = Mutex()
@@ -465,9 +496,6 @@ object SeriesRepository {
 
     private suspend fun compute(detail: GalleryDetail): SeriesOutcome {
         val artists = detail.tags.filter { it.type == "artist" && it.slug.isNotBlank() }
-        if (artists.isEmpty()) {
-            return SeriesOutcome.Unavailable("这部作品没有画师信息，暂时无法自动匹配同系列作品")
-        }
         val primary = SeriesMatcher.parseDetail(detail)
             ?: return SeriesOutcome.Empty("这部作品的标题比较特殊，暂时无法识别系列")
         val phrase = primary.baseTitle.replace("\"", " ").replace(Regex("""\s+"""), " ").trim()
@@ -475,17 +503,28 @@ object SeriesRepository {
 
         val found = LinkedHashMap<Int, GallerySummary>()
         var requested = 0
-        for (artist in artists) {
+        suspend fun collect(query: String) {
             var page = 1
             var numPages = 1
-            while (page <= numPages && page <= MAX_PAGES_PER_ARTIST) {
+            while (page <= numPages && page <= MAX_PAGES_PER_QUERY) {
                 if (requested > 0) delay(PAGE_INTERVAL_MS)
-                val res = Api.search("artist:${artist.slug} \"${phrase}\"", "date", page)
+                val res = Api.search(query, "date", page)
                 requested++
                 for (item in res.items) if (item.id > 0) found.putIfAbsent(item.id, item)
-                numPages = res.numPages.coerceAtMost(MAX_PAGES_PER_ARTIST)
+                numPages = res.numPages.coerceAtMost(MAX_PAGES_PER_QUERY)
                 page++
             }
+        }
+
+        if (artists.isNotEmpty()) {
+            for (artist in artists) collect("artist:${artist.slug} \"${phrase}\"")
+        } else {
+            // 部分作品（包括同系列的所有译本）完全没有画师标签，不能因此放弃系列检索。
+            // 改用按字种分词的标题关键词搜索，再由 build 严格核对基础名、归并集数。
+            // 一次查询最多 5 页，候选全部先在本地过滤，不直接把搜索结果当作同系列。
+            val terms = SeriesMatcher.searchTerms(primary.baseTitle)
+            if (terms.isBlank()) return SeriesOutcome.Empty("这部作品的标题比较特殊，暂时无法识别系列")
+            collect(terms)
         }
         val result = SeriesMatcher.build(detail, found.values.toList())
             ?: return SeriesOutcome.Empty("这部作品的标题比较特殊，暂时无法识别系列")

@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -102,6 +104,8 @@ fun ReaderScreen(galleryId: Int, onBack: () -> Unit) {
                 val pagerState = rememberPagerState(pageCount = { d.pages.size })
                 var zoomed by remember { mutableStateOf(false) }
                 var sliderPos by remember { mutableStateOf<Float?>(null) }
+                // 每次手动刷新都换一个图片请求代次，让当前页及相邻页重新取图。
+                var imageReloadKey by remember { mutableIntStateOf(0) }
                 val scope = rememberCoroutineScope()
                 LaunchedEffect(pagerState.currentPage) { zoomed = false }
                 HorizontalPager(
@@ -113,7 +117,8 @@ fun ReaderScreen(galleryId: Int, onBack: () -> Unit) {
                     val info = d.pages[page]
                     ZoomablePage(
                         url = Api.imageUrl(info.path, galleryId + page),
-                        resetKey = page,
+                        refreshKey = imageReloadKey,
+                        resetKey = page to imageReloadKey,
                         onZoomChanged = { z ->
                             if (page == pagerState.currentPage) zoomed = z
                         }
@@ -141,7 +146,19 @@ fun ReaderScreen(galleryId: Int, onBack: () -> Unit) {
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Medium
                     )
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = {
+                            zoomed = false
+                            imageReloadKey++
+                        }
+                    ) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = "刷新页面",
+                            tint = Color.White
+                        )
+                    }
                 }
                 if (d.pages.size > 1) {
                     val shownPage = sliderPos ?: pagerState.currentPage.toFloat()
@@ -188,15 +205,28 @@ fun ReaderScreen(galleryId: Int, onBack: () -> Unit) {
     }
 }
 
+private enum class PageImageState { LOADING, SUCCESS, ERROR }
+
 @Composable
 private fun ZoomablePage(
     url: String,
+    refreshKey: Int,
     resetKey: Any?,
     onZoomChanged: (Boolean) -> Unit,
 ) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var imageState by remember(url, refreshKey) { mutableStateOf(PageImageState.LOADING) }
+    val context = LocalContext.current
+    // 保留正常的磁盘缓存，但每一代使用独立的内存键；刷新时旧请求失效，
+    // 失败或卡住的页面会重新发起请求，已经缓存成功的相邻页仍可快速显示。
+    val imageRequest = remember(context, url, refreshKey) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .memoryCacheKey("nh-reader:$url:reload:$refreshKey")
+            .build()
+    }
 
     LaunchedEffect(resetKey) {
         scale = 1f
@@ -251,12 +281,12 @@ private fun ZoomablePage(
             }
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(url)
-                
-                .build(),
+            model = imageRequest,
             contentDescription = null,
             contentScale = ContentScale.Fit,
+            onLoading = { imageState = PageImageState.LOADING },
+            onSuccess = { imageState = PageImageState.SUCCESS },
+            onError = { imageState = PageImageState.ERROR },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -266,5 +296,30 @@ private fun ZoomablePage(
                     translationY = offset.y
                 },
         )
+        when (imageState) {
+            PageImageState.LOADING -> CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center).size(32.dp),
+                color = Color.White.copy(alpha = 0.8f),
+                strokeWidth = 3.dp
+            )
+            PageImageState.ERROR -> Column(
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "这一页加载失败",
+                    color = Color(0xFFB9B9C3),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "点右上角刷新按钮重试",
+                    color = Color(0xFF8E8E98),
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center
+                )
+            }
+            PageImageState.SUCCESS -> Unit
+        }
     }
 }
