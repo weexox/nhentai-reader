@@ -16,7 +16,10 @@ import kotlinx.coroutines.launch
 
 data class SearchUiState(
     val input: String = "",
+    /** 正面条件：结果必须包含这些标签。 */
     val tags: List<Tag> = emptyList(),
+    /** 负面条件：结果不得包含这些标签。 */
+    val excludedTags: List<Tag> = emptyList(),
     val sort: String = "date",
     val items: List<GallerySummary> = emptyList(),
     val page: Int = 0,
@@ -27,12 +30,17 @@ data class SearchUiState(
     val error: String? = null,
 )
 
-class SearchViewModel : ViewModel() {
-    private val _state = MutableStateFlow(SearchUiState())
+class SearchViewModel(initialTag: Tag? = null) : ViewModel() {
+    constructor() : this(null)
+
+    private val _state = MutableStateFlow(
+        if (initialTag == null) SearchUiState() else SearchUiState(tags = listOf(initialTag))
+    )
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
     private var job: Job? = null
 
     init {
+        // 独立标签结果页自带一个初始正面标签；根搜索页则从最新画廊开始。
         refresh()
     }
 
@@ -44,21 +52,50 @@ class SearchViewModel : ViewModel() {
         refresh()
     }
 
+    /** 加入正面条件；同一标签若原本在负面条件中，会移到正面条件。 */
     fun addTag(tag: Tag) {
-        if (_state.value.tags.any { it.id == tag.id }) return
-        _state.update { it.copy(tags = it.tags + tag) }
+        val st = _state.value
+        if (st.tags.any { it.id == tag.id } && st.excludedTags.none { it.id == tag.id }) return
+        _state.update {
+            it.copy(
+                tags = if (it.tags.any { t -> t.id == tag.id }) it.tags else it.tags + tag,
+                excludedTags = it.excludedTags.filterNot { t -> t.id == tag.id },
+            )
+        }
         refresh()
     }
 
     fun removeTag(tag: Tag) {
-        _state.update { it.copy(tags = it.tags.filterNot { it.id == tag.id }) }
+        if (_state.value.tags.none { it.id == tag.id }) return
+        _state.update { it.copy(tags = it.tags.filterNot { t -> t.id == tag.id }) }
         refresh()
     }
 
-    /** 从作品详情点按某个作者/人物/标签等：清空关键词与旧条件，只按这一个分类标签检索。 */
-    fun applyTagFilter(tag: Tag) {
-        _state.update { it.copy(input = "", tags = listOf(tag)) }
+    /** 加入负面条件（查询时加 - 前缀）；同一标签若原本在正面条件中，会移到负面条件。 */
+    fun excludeTag(tag: Tag) {
+        val st = _state.value
+        if (st.excludedTags.any { it.id == tag.id } && st.tags.none { it.id == tag.id }) return
+        _state.update {
+            it.copy(
+                tags = it.tags.filterNot { t -> t.id == tag.id },
+                excludedTags = if (it.excludedTags.any { t -> t.id == tag.id }) it.excludedTags else it.excludedTags + tag,
+            )
+        }
         refresh()
+    }
+
+    fun removeExcludedTag(tag: Tag) {
+        if (_state.value.excludedTags.none { it.id == tag.id }) return
+        _state.update { it.copy(excludedTags = it.excludedTags.filterNot { t -> t.id == tag.id }) }
+        refresh()
+    }
+
+    fun toggleTag(tag: Tag) {
+        if (_state.value.tags.any { it.id == tag.id }) removeTag(tag) else addTag(tag)
+    }
+
+    fun toggleExcludedTag(tag: Tag) {
+        if (_state.value.excludedTags.any { it.id == tag.id }) removeExcludedTag(tag) else excludeTag(tag)
     }
 
     fun setSort(sort: String) {
@@ -70,7 +107,7 @@ class SearchViewModel : ViewModel() {
     fun refresh() {
         job?.cancel()
         val st = _state.value
-        val q = buildQuery(st.input, st.tags)
+        val q = buildQuery(st.input, st.tags, st.excludedTags)
         _state.update {
             it.copy(
                 loading = true, loadingMore = false, error = null,
@@ -95,7 +132,7 @@ class SearchViewModel : ViewModel() {
         val st = _state.value
         if (st.loading || st.loadingMore || st.page == 0 || st.page >= st.numPages) return
         val next = st.page + 1
-        val q = buildQuery(st.input, st.tags)
+        val q = buildQuery(st.input, st.tags, st.excludedTags)
         _state.update { it.copy(loadingMore = true) }
         job = viewModelScope.launch {
             try {
@@ -122,19 +159,8 @@ class SearchViewModel : ViewModel() {
             Api.search(query, sort, page)
         }
 
-    private fun buildQuery(text: String, tags: List<Tag>): String {
-        val parts = ArrayList<String>()
-        val t = text.trim()
-        if (t.isNotEmpty()) parts += t
-        for (tag in tags) {
-            val prefix = when (tag.type) {
-                "tag", "language", "artist", "parody", "character", "group", "category" -> tag.type
-                else -> "tag"
-            }
-            parts += "$prefix:${tag.slug}"
-        }
-        return parts.joinToString(" ")
-    }
+    private fun buildQuery(text: String, tags: List<Tag>, excludedTags: List<Tag> = emptyList()): String =
+        buildSearchQuery(text, tags, excludedTags)
 
     private fun friendly(e: Exception): String {
         val m = e.message ?: "加载失败"
@@ -146,4 +172,27 @@ class SearchViewModel : ViewModel() {
             else -> m
         }
     }
+}
+
+/**
+ * 拼接 v2 搜索接口的 query。
+ * 正面标签使用 `type:slug`；负面标签使用 `-type:slug`，多条件以空格分隔（AND）。
+ * 纯函数便于离线回归。
+ */
+internal fun buildSearchQuery(
+    text: String,
+    tags: List<Tag>,
+    excludedTags: List<Tag> = emptyList(),
+): String {
+    val parts = ArrayList<String>()
+    val t = text.trim()
+    if (t.isNotEmpty()) parts += t
+    for (tag in tags) parts += "${searchTagPrefix(tag.type)}:${tag.slug}"
+    for (tag in excludedTags) parts += "-${searchTagPrefix(tag.type)}:${tag.slug}"
+    return parts.joinToString(" ")
+}
+
+private fun searchTagPrefix(type: String): String = when (type) {
+    "tag", "language", "artist", "parody", "character", "group", "category" -> type
+    else -> "tag"
 }

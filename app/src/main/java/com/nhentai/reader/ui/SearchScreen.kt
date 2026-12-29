@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Search
@@ -45,9 +46,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -106,7 +109,7 @@ val DETAIL_TAG_ORDER: List<String> = listOf("artist", "group", "parody", "charac
 
 fun sortLabel(value: String): String = SORTS.firstOrNull { it.second == value }?.first ?: value
 
-private fun typeLabel(type: String): String = TAG_TYPES.firstOrNull { it.second == type }?.first ?: type
+fun tagTypeLabel(type: String): String = TAG_TYPES.firstOrNull { it.second == type }?.first ?: type
 
 private fun formatCount(n: Int): String = if (n >= 10000) {
     String.format(Locale.US, "%.1fw", n / 10000f)
@@ -114,7 +117,12 @@ private fun formatCount(n: Int): String = if (n >= 10000) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SearchScreen(onOpenGallery: (Int) -> Unit, vm: SearchViewModel = viewModel()) {
+fun SearchScreen(
+    onOpenGallery: (Int) -> Unit,
+    vm: SearchViewModel = viewModel(),
+    onBack: (() -> Unit)? = null,
+    pageTitle: String? = null,
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     var showPicker by remember { mutableStateOf(false) }
     var showSort by remember { mutableStateOf(false) }
@@ -127,6 +135,25 @@ fun SearchScreen(onOpenGallery: (Int) -> Unit, vm: SearchViewModel = viewModel()
             .statusBarsPadding()
             .imePadding()
     ) {
+        if (onBack != null) {
+            // 标签结果页有自己的返回栈入口和标题，不覆盖原搜索页的列表与滚动位置。
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回上一页")
+                }
+                Text(
+                    pageTitle ?: "标签检索",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -184,7 +211,7 @@ fun SearchScreen(onOpenGallery: (Int) -> Unit, vm: SearchViewModel = viewModel()
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        if (state.tags.isNotEmpty()) {
+        if (state.tags.isNotEmpty() || state.excludedTags.isNotEmpty()) {
             FlowRow(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -197,6 +224,21 @@ fun SearchScreen(onOpenGallery: (Int) -> Unit, vm: SearchViewModel = viewModel()
                         trailingIcon = {
                             Icon(Icons.Default.Close, contentDescription = "移除", Modifier.size(16.dp))
                         }
+                    )
+                }
+                state.excludedTags.forEach { tag ->
+                    InputChip(
+                        selected = true,
+                        onClick = { vm.removeExcludedTag(tag) },
+                        label = { Text("排除 · ${tag.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = {
+                            Icon(Icons.Default.Close, contentDescription = "移除排除标签 ${tag.name}", Modifier.size(16.dp))
+                        },
+                        colors = InputChipDefaults.inputChipColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            labelColor = MaterialTheme.colorScheme.onErrorContainer,
+                            trailingIconColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
                     )
                 }
             }
@@ -262,9 +304,9 @@ fun SearchScreen(onOpenGallery: (Int) -> Unit, vm: SearchViewModel = viewModel()
     if (showPicker) {
         TagPickerSheet(
             selected = state.tags,
-            onToggle = { tag ->
-                if (state.tags.any { it.id == tag.id }) vm.removeTag(tag) else vm.addTag(tag)
-            },
+            excluded = state.excludedTags,
+            onToggle = vm::toggleTag,
+            onToggleExcluded = vm::toggleExcludedTag,
             onDismiss = { showPicker = false }
         )
     }
@@ -328,7 +370,9 @@ fun GalleryCard(g: GallerySummary, seed: Int, onClick: () -> Unit) {
 @Composable
 private fun TagPickerSheet(
     selected: List<Tag>,
+    excluded: List<Tag>,
     onToggle: (Tag) -> Unit,
+    onToggleExcluded: (Tag) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -375,6 +419,12 @@ private fun TagPickerSheet(
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text("按分类筛选", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "点条目或复选框加入正面标签；点“排除”则不要这类作品。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = query,
@@ -424,6 +474,7 @@ private fun TagPickerSheet(
             ) {
                 items(shownTags, key = { it.id }) { tag ->
                     val isSel = selected.any { it.id == tag.id }
+                    val isExcluded = excluded.any { it.id == tag.id }
                     val isFav = favTags.any { it.id == tag.id }
                     Row(
                         Modifier.fillMaxWidth().clickable { onToggle(tag) }.padding(vertical = 2.dp),
@@ -434,7 +485,7 @@ private fun TagPickerSheet(
                         Column(Modifier.weight(1f)) {
                             Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                "${typeLabel(tag.type)} · ${formatCount(tag.count)}",
+                                "${tagTypeLabel(tag.type)} · ${formatCount(tag.count)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -447,6 +498,15 @@ private fun TagPickerSheet(
                                 else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        FilterChip(
+                            selected = isExcluded,
+                            onClick = { onToggleExcluded(tag) },
+                            label = { Text(if (isExcluded) "已排除" else "排除") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        )
                     }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
